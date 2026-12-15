@@ -253,13 +253,15 @@ app.use((e, req, res, next) => {
 });
 async function start(
   uri = env.MONGO_URI || "mongodb://127.0.0.1:27018/petcare_lr4",
-  port = env.PORT || 3000,
+  port = env.PORT || 3044,
 ) {
   await m.connect(uri);
   await seed();
-  return app.listen(port, "127.0.0.1", () =>
-    console.log("PetCare на порту", port),
-  );
+  const server = app.listen(port, "127.0.0.1", (error) => {
+    if (error) throw error;
+    console.log("PetCare на порту", server.address().port);
+  });
+  return server;
 }
 if (require.main === module) start();
 module.exports = start;
