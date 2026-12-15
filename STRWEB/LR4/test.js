@@ -1,11 +1,15 @@
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const { chromium } = require("playwright");
+process.env.ADMIN_PASSWORD = "PetCare123!";
+delete process.env.GOOGLE_CLIENT_ID;
+delete process.env.HF_TOKEN;
 const start = require("./server");
 async function test() {
   const db =
     "lr4_test_" + require("node:crypto").randomBytes(10).toString("hex");
   const server = await start("mongodb://127.0.0.1:27018/" + db, 0);
+  await require("node:events").once(server, "listening");
   let browser;
   try {
     const url = "http://127.0.0.1:" + server.address().port;
@@ -39,6 +43,19 @@ async function test() {
       cost: 8,
     };
     const purchase = await api("purchases", row);
+    await api("purchases", { ...row, quantity: 0.5 }, 400);
+    await api(
+      "purchases",
+      { ...row, date: new Date(Date.now() + 86400000) },
+      400,
+    );
+    const updated = await api(
+      "purchases/" + purchase._id,
+      { ...row, quantity: 4 },
+      200,
+      "PUT",
+    );
+    assert.equal(updated.quantity, 4);
     await api("products/" + p._id, {}, 409, "DELETE");
     await api("purchases/" + purchase._id, {}, 200, "DELETE");
     await api("products/" + p._id, {}, 200, "DELETE");
@@ -65,6 +82,7 @@ async function test() {
     await api("suppliers/" + supplier._id, {}, 409, "DELETE");
     await api("prices/" + price._id, {}, 200, "DELETE");
     await api("suppliers/" + supplier._id, {}, 200, "DELETE");
+    await api("chat", { question: "Как ухаживать за кошкой?" }, 503);
     await api("logout", {});
     await api("products", product, 401);
     console.log("API OK");
@@ -73,17 +91,33 @@ async function test() {
     });
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
-    page.on("pageerror", console.error);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(url);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).first().click();
     await page.waitForSelector("article");
     assert.equal(await page.locator("article").count(), 10);
+    assert.equal(await page.locator("form").count(), 0);
+    await click("Кошки");
+    assert.equal(await page.locator("article").count(), 7);
+    await click("Все");
+    await page.selectOption(".tools select", "price");
+    const values = await page
+      .locator("article strong")
+      .evaluateAll((nodes) => nodes.map((n) => parseFloat(n.innerText)));
+    assert.deepEqual(
+      values,
+      [...values].sort((a, b) => a - b),
+    );
     await page.fill("[type=search]", "FD-001");
     await page.waitForFunction(
       () => document.querySelectorAll("article").length === 1,
     );
     await click("Подробнее →");
+    await page.getByText(/Новая цена/).waitFor();
+    await page.locator("article summary").click();
+    assert.match(await page.locator("article details").innerText(), /UTC/);
     await click("Вход");
     await page.fill("[name=login]", "admin");
     await page.fill("[name=password]", "PetCare123!");
@@ -96,6 +130,11 @@ async function test() {
     await page.waitForFunction(
       () => document.querySelectorAll("article").length === 11,
     );
+    await page.reload();
+    await page.getByText(/TEST-1/).waitFor();
+    await click("В корзину");
+    await page.locator("output").waitFor();
+    await page.locator("output").waitFor({ state: "detached" });
     await page.setViewportSize({ width: 375, height: 812 });
     for (const name of ["Каталог", "Поставщики", "Закупки", "Изменения цен"]) {
       await click(name);
@@ -106,6 +145,10 @@ async function test() {
         name,
       );
     }
+    await click("Выйти · admin");
+    await page.getByText("Вход", { exact: true }).waitFor();
+    assert.equal(await page.getByText("+ Добавить").count(), 0);
+    assert.deepEqual(errors, []);
     console.log("Browser OK");
   } finally {
     await browser?.close();
@@ -115,7 +158,8 @@ async function test() {
     await mongoose.disconnect();
   }
 }
-test().catch((e) => {
+test().catch(async (e) => {
+  await mongoose.disconnect();
   console.error(e);
   process.exitCode = 1;
 });

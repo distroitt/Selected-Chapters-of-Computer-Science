@@ -55,7 +55,7 @@ const prices = model("Price", pair);
 const tables = { products, suppliers, purchases, prices };
 const User = model("User", {
   login: { ...str, unique: true },
-  hash: str,
+  hash: { type: String, required: true, match: /^[a-f0-9]{128}$/ },
   salt: str,
 });
 function fail(message, status = 400) {

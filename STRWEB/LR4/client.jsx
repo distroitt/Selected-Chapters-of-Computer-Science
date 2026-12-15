@@ -142,7 +142,7 @@ function Editor({ page, row = {}, save, close }) {
         (page === "login" ? ["login", "password"] : ["question"])
       ).map((k) => {
         const options =
-          k === "pet" ? pets.map((name) => ({ name })) : data[k + "s"];
+          k === "pet" ? pets.map((name) => ({ name })) : ["supplier", "product"].includes(k) ? data[k + "s"] : undefined;
         const date = k === "date",
           number = ["price", "cost", "quantity"].includes(k);
         const d = new Date(row[k] || Date.now());
