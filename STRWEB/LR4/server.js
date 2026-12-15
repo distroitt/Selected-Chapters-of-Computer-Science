@@ -1,3 +1,4 @@
+if (require.main === module && require("node:fs").existsSync(".env")) process.loadEnvFile(".env");
 const express = require("express"),
   m = require("mongoose"),
   crypto = require("node:crypto"),
