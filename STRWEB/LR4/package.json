@@ -1,0 +1,27 @@
+{
+  "name": "lr4",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server.js",
+  "scripts": {
+    "test": "npm run build && node test.js",
+    "build": "esbuild client.jsx --bundle --outfile=public/app.js --minify",
+    "start": "npm run build && node --env-file-if-exists=.env server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "express": "5.3.0",
+    "mongoose": "8.24.15",
+    "express-session": "1.19.0",
+    "google-auth-library": "10.9.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.66.0"
+  }
+}
