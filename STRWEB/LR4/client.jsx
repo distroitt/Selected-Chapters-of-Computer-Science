@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useContext, createContext } from "react";
 import { createRoot } from "react-dom/client";
+import Answer from "./Answer";
 const Context = createContext(null);
 const titles = {
   products: "Каталог",
@@ -248,12 +249,17 @@ function App() {
   async function run(path = "", body, method = "POST") {
     try {
       if (path) {
+        if (path === "chat") respond({loading: true});
         const res = await fetch("/api/" + path, {
           method,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
         const result = await res.json().catch(() => ({}));
+        if (path === "chat" && !res.ok && result.error) {
+          respond({error: result.error});
+          return;
+        }
         if (!res.ok) {
           if (res.status === 401 && page !== "login") {
             setData({ ...data, user: null });
@@ -262,7 +268,7 @@ function App() {
           throw Error(result.error || "Войдите снова");
         }
         if (path === "chat") {
-          respond(result.answer);
+          respond({text: result.answer});
           return;
         }
         setEdit(null);
@@ -274,7 +280,8 @@ function App() {
       }
       setData(await (await fetch("/api")).json());
     } catch (e) {
-      tell(e.message);
+      if (path === "chat") respond({error: e.message});
+      else tell(e.message);
     }
   }
   useEffect(() => {
@@ -419,7 +426,7 @@ function App() {
           <button onClick={() => run("logout", {})}>Выйти · {user}</button>
         )}
       </header>
-      <main>
+      <main className={page === "chat" ? "consultation" : undefined}>
         <h1>{titles[page]}</h1>
         {notice && <output>{notice}</output>}
         {list && (
@@ -467,10 +474,14 @@ function App() {
         )}
         {page === "login" && <div id="google" />}
         {page === "chat" && (
-          <p>
-            {answer ||
-              (!data.ai ? "Для подключения Hugging Face задайте HF_TOKEN" : "")}
-          </p>
+          <>
+            <p className="provider-note">Вопрос отправляется в {data.aiProvider}.</p>
+            <div role="status" aria-live="polite">
+              {answer.loading ? <p>Готовлю ответ…</p> :
+                answer.text ? <Answer text={answer.text} /> :
+                <p>{answer.error || (!data.ai ? `Добавьте ${data.aiKeyName} в .env и перезапустите сервер.` : "")}</p>}
+            </div>
+          </>
         )}
         {list && !rows.length && <p>Записей нет</p>}
         {page === "products" && <section>{rows.map((r) => card(r))}</section>}

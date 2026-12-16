@@ -4,6 +4,9 @@ const { chromium } = require("playwright");
 process.env.ADMIN_PASSWORD = "PetCare123!";
 delete process.env.GOOGLE_CLIENT_ID;
 delete process.env.HF_TOKEN;
+process.env.AI_PROVIDER = "hf";
+delete process.env.GROQ_API_KEY;
+delete process.env.GROQ_MODEL;
 const start = require("./server");
 async function test() {
   const db =
@@ -23,7 +26,7 @@ async function test() {
       cookie = r.headers.get("set-cookie")?.split(";")[0] || cookie;
       const text = await r.text();
       assert.equal(r.status, expected, text);
-      if (r.ok) return JSON.parse(text);
+      if (r.ok || path === "chat") return JSON.parse(text);
     }
     const data = await (await fetch(url + "/api")).json();
     assert.equal(data.products.length, 10);
@@ -83,6 +86,43 @@ async function test() {
     await api("prices/" + price._id, {}, 200, "DELETE");
     await api("suppliers/" + supplier._id, {}, 200, "DELETE");
     await api("chat", { question: "Как ухаживать за кошкой?" }, 503);
+    const realFetch = global.fetch;
+    process.env.HF_TOKEN = "test-only";
+    try {
+      for (const [status, expected, message] of [
+        [400, 503, "HF_MODEL"],
+        [402, 402, "кредиты"],
+        [403, 503, "HF_TOKEN"],
+        [429, 429, "лимит"],
+      ]) {
+        global.fetch = async (url, options) =>
+          url === "https://router.huggingface.co/v1/chat/completions"
+            ? Response.json({ error: status === 400 ? { code: "model_not_supported" } : "private" }, { status })
+            : realFetch(url, options);
+        const result = await api("chat", { question: "Корм" }, expected);
+        assert.ok(result.error.includes(message));
+      }
+      process.env.AI_PROVIDER = "groq";
+      await api("chat", { question: "Корм" }, 503);
+      process.env.GROQ_API_KEY = "groq-test-only";
+      global.fetch = (target, options) => {
+        if (target.startsWith(url + "/")) return realFetch(target, options);
+        assert.equal(target, "https://api.groq.com/openai/v1/chat/completions");
+        assert.equal(options.headers.Authorization, "Bearer groq-test-only");
+        const body = JSON.parse(options.body);
+        assert.equal(body.model, "openai/gpt-oss-20b");
+        assert.equal(body.messages.at(-1).content, "Корм");
+        return Promise.resolve(Response.json({choices:[{message:{content:"Ответ Groq"}}]}));
+      };
+      assert.deepEqual(await api("chat", { question: "Корм" }), {answer:"Ответ Groq"});
+      const state = await (await realFetch(url + "/api")).json();
+      assert.equal(state.aiProvider, "Groq");
+      assert.ok(!JSON.stringify(state).includes("groq-test-only"));
+    } finally {
+      delete process.env.GROQ_API_KEY;
+      global.fetch = realFetch;
+      delete process.env.HF_TOKEN;
+    }
     await api("logout", {});
     await api("products", product, 401);
     console.log("API OK");
@@ -135,7 +175,25 @@ async function test() {
     await click("В корзину");
     await page.locator("output").waitFor();
     await page.locator("output").waitFor({ state: "detached" });
+    await click("Консультант");
+    let reply = "Начните с ежедневного ухода. 1. **Корм** — подберите рацион по возрасту. 2. **Вода** — следите за чистотой миски.\n3. **Прогулки** — учитывайте активность собаки.\n\nУдачи вам и вашей собаке!";
+    await page.route("**/api/chat", route => route.fulfill({ json: { answer: reply } }));
+    await page.fill("[name=question]", "Как ухаживать за собакой?");
+    await click("Спросить");
+    const answer = page.locator(".consultation-answer");
+    await answer.waitFor();
+    assert.equal(await answer.locator("ol li").count(), 3);
+    assert.equal(await answer.locator("strong").count(), 3);
+    assert.ok(!(await answer.innerText()).includes("**"));
+    if (process.env.LR4_PREVIEW) await page.locator("main").screenshot({path:"/tmp/lr4-wide.png"});
     await page.setViewportSize({ width: 375, height: 812 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (process.env.LR4_PREVIEW) await page.locator("main").screenshot({path:"/tmp/lr4-phone.png"});
+    reply = "### Уход\n- **Шерсть**\n- Гигиена\n<img src=x>";
+    await click("Спросить");
+    await answer.locator("h3").waitFor();
+    assert.equal(await answer.locator("ul li").count(), 2);
+    assert.equal(await answer.locator("img").count(), 0);
     for (const name of ["Каталог", "Поставщики", "Закупки", "Изменения цен"]) {
       await click(name);
       assert.ok(

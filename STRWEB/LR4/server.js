@@ -118,14 +118,40 @@ app.use(
     cookie: { sameSite: "strict", httpOnly: true, maxAge: 3600000 },
   }),
 );
+function provider() {
+  switch (env.AI_PROVIDER || "hf") {
+    case "groq":
+      return {
+        name: "Groq",
+        key: "GROQ_API_KEY",
+        setting: "GROQ_MODEL",
+        model: env.GROQ_MODEL || "openai/gpt-oss-20b",
+        url: "https://api.groq.com/openai/v1/chat/completions",
+      };
+    case "hf":
+      return {
+        name: "Hugging Face",
+        key: "HF_TOKEN",
+        setting: "HF_MODEL",
+        model: env.HF_MODEL || "meta-llama/Llama-3.1-8B-Instruct",
+        url: "https://router.huggingface.co/v1/chat/completions",
+      };
+    default:
+      throw new Error("AI_PROVIDER должен быть groq или hf");
+  }
+}
+provider();
 app.get("/api", async (req, res) => {
+  const ai = provider();
   const rows = await Promise.all(
     Object.values(tables).map((t) => t.find().lean()),
   );
   res.json({
     user: req.session.user,
     google: env.GOOGLE_CLIENT_ID,
-    ai: !!env.HF_TOKEN,
+    ai: !!env[ai.key],
+    aiProvider: ai.name,
+    aiKeyName: ai.key,
     ...Object.fromEntries(Object.keys(tables).map((k, i) => [k, rows[i]])),
   });
 });
@@ -166,22 +192,24 @@ app.post("/api/logout", (req, res) =>
   req.session.destroy(() => res.json({ ok: true })),
 );
 app.post("/api/chat", async ({ body }, res) => {
-  if (!env.HF_TOKEN) fail("Добавьте HF_TOKEN в .env", 503);
+  const ai = provider();
+  if (!env[ai.key]) fail(`Добавьте ${ai.key} в .env и перезапустите сервер.`, 503);
   if (
     typeof body.question !== "string" ||
     !body.question.trim() ||
     body.question.length > 500
   )
     fail("Проверьте вопрос");
-  const r = await fetch("https://router.huggingface.co/v1/chat/completions", {
+  const r = await fetch(ai.url, {
+    redirect: "error",
     method: "POST",
     signal: AbortSignal.timeout(30000),
     headers: {
-      Authorization: "Bearer " + env.HF_TOKEN,
+      Authorization: "Bearer " + env[ai.key],
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: env.HF_MODEL || "Qwen/Qwen2.5-7B-Instruct",
+      model: ai.model,
       messages: [
         {
           role: "system",
@@ -191,9 +219,23 @@ app.post("/api/chat", async ({ body }, res) => {
         { role: "user", content: body.question },
       ],
     }),
+  }).catch((error) => {
+    if (error.name === "TimeoutError") fail(`${ai.name} не ответил за 30 секунд.`, 504);
+    fail(`Нет соединения с ${ai.name}.`, 502);
   });
-  if (!r.ok) fail("Hugging Face недоступен. Проверьте токен и модель.", 502);
-  res.json({ answer: (await r.json()).choices[0].message.content });
+  const result = await r.json().catch(() => null);
+  if (r.status === 402)
+    fail(`${ai.name} требует кредиты. Проверьте баланс в настройках Billing.`, 402);
+  if (["model_not_supported", "model_not_found", "model_decommissioned"].includes(result?.error?.code))
+    fail(`Модель ${ai.setting} недоступна у ${ai.name}.`, 503);
+  if ([401, 403].includes(r.status))
+    fail(`Проверьте ${ai.key} и права доступа к ${ai.name}.`, 503);
+  if (r.status === 429)
+    fail(`Достигнут лимит запросов ${ai.name}. Повторите позже.`, 429);
+  const answer = result?.choices?.[0]?.message?.content;
+  if (!r.ok || typeof answer !== "string" || !answer.trim())
+    fail(`${ai.name} не вернул ответ. Повторите позже.`, 502);
+  res.json({ answer });
 });
 let queue = Promise.resolve();
 async function write({ params, body, method }) {
